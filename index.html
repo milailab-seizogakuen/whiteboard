@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Whiteboard</title>
+    <meta name="description" content="Supabase連携の共同ホワイトボード" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand__mark">W</div>
+          <div>
+            <p class="eyebrow">Supabase whiteboard</p>
+            <h1>Whiteboard</h1>
+          </div>
+        </div>
+
+        <section class="panel panel--connect">
+          <div class="panel__header">
+            <h2>接続</h2>
+            <span class="badge" id="connection-mode-badge">local</span>
+          </div>
+          <form id="connection-form" class="stack">
+            <label>
+              <span>Supabase URL</span>
+              <input
+                id="supabase-url"
+                name="supabaseUrl"
+                type="url"
+                placeholder="https://xxxx.supabase.co"
+                autocomplete="off"
+              />
+            </label>
+            <label>
+              <span>Anon key</span>
+              <input
+                id="supabase-anon-key"
+                name="supabaseAnonKey"
+                type="password"
+                placeholder="eyJhbGci..."
+                autocomplete="off"
+              />
+            </label>
+            <div class="row">
+              <button class="button button--primary" type="submit">Connect</button>
+              <button class="button button--ghost" id="use-local" type="button">Local demo</button>
+            </div>
+          </form>
+          <p class="panel__note">
+            URL と anon key を入れると Supabase に保存・同期します。何も入れない場合はローカルデモで動きます。
+          </p>
+        </section>
+
+        <section class="panel">
+          <div class="panel__header">
+            <h2>Boards</h2>
+            <button class="button button--small" id="create-board" type="button">New</button>
+          </div>
+          <div id="board-list" class="board-list"></div>
+          <div class="row row--wrap">
+            <button class="button button--ghost" id="export-snapshot" type="button">Save copy</button>
+            <button class="button button--ghost" id="import-snapshot" type="button">Load copy</button>
+            <button class="button button--ghost" id="reset-local" type="button">Reset local</button>
+            <input id="snapshot-file" type="file" accept="application/json" hidden />
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel__header">
+            <h2>Tools</h2>
+            <span class="hint">space+drag = pan</span>
+          </div>
+          <div class="tool-grid" id="tool-grid">
+            <button class="tool is-active" data-tool="pen" type="button">Pen</button>
+            <button class="tool" data-tool="highlighter" type="button">Highlight</button>
+            <button class="tool" data-tool="sticky" type="button">Sticky</button>
+            <button class="tool" data-tool="hand" type="button">Hand</button>
+            <button class="tool" data-tool="eraser" type="button">Eraser</button>
+          </div>
+          <div class="stack stack--compact">
+            <label>
+              <span>Stroke</span>
+              <input id="stroke-size" type="range" min="2" max="30" value="5" />
+            </label>
+            <label>
+              <span>Ink</span>
+              <input id="ink-color" type="color" value="#101418" />
+            </label>
+            <label>
+              <span>Sticky</span>
+              <input id="sticky-color" type="color" value="#fff0b8" />
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <header class="topbar">
+          <div class="topbar__title">
+            <p class="eyebrow">Current board</p>
+            <h2 id="board-title">Loading...</h2>
+            <p class="subtle" id="board-meta"></p>
+          </div>
+          <div class="topbar__actions">
+            <button class="button button--ghost" id="copy-link" type="button">Copy link</button>
+            <button class="button button--ghost" id="undo" type="button">Undo</button>
+            <button class="button button--ghost" id="clear-board" type="button">Clear</button>
+            <div class="zoom-group">
+              <button class="button button--ghost" id="zoom-out" type="button">-</button>
+              <span id="zoom-readout">100%</span>
+              <button class="button button--ghost" id="zoom-in" type="button">+</button>
+              <button class="button button--ghost" id="zoom-reset" type="button">Reset</button>
+            </div>
+          </div>
+        </header>
+
+        <div id="viewport" class="viewport">
+          <div id="board-world" class="board-world">
+            <canvas id="board-canvas"></canvas>
+            <div id="sticky-layer" class="sticky-layer"></div>
+          </div>
+        </div>
+
+        <div class="floating-toolbar" id="floating-toolbar">
+          <button class="ftool is-active" data-tool="pen" type="button" title="Pen"><span class="ftool__key">1</span>Pen</button>
+          <button class="ftool" data-tool="highlighter" type="button" title="Highlight"><span class="ftool__key">2</span>Highlight</button>
+          <button class="ftool" data-tool="sticky" type="button" title="Sticky"><span class="ftool__key">3</span>Sticky</button>
+          <button class="ftool" data-tool="hand" type="button" title="Hand"><span class="ftool__key">4</span>Hand</button>
+          <button class="ftool" data-tool="eraser" type="button" title="Eraser"><span class="ftool__key">5</span>Eraser</button>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
