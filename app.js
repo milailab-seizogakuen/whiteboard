@@ -1,5 +1,9 @@
+const SUPABASE_DEFAULTS = {
+  url: "https://jxijkrvsfhkxjlgryhbx.supabase.co",
+  anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp4aWprcnZzZmhreGpsZ3J5aGJ4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE2NTcwMTksImV4cCI6MjA4NzIzMzAxOX0.5udo3jA2A_BG4Q_VgF0ySuCay8nBvoPxbU23DoC7WgA",
+};
+
 const STORAGE_KEYS = {
-  config: "whiteboard.supabase.config",
   localState: "whiteboard.local.state",
   activeBoard: "whiteboard.active.board",
   clientId: "whiteboard.client.id",
@@ -53,25 +57,6 @@ const DEFAULT_LOCAL_STATE = {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       },
-      {
-        id: "local-stroke-1",
-        board_id: "local-board-welcome",
-        kind: "stroke",
-        payload: {
-          color: "#101418",
-          size: 5,
-          mode: "pen",
-          points: [
-            { x: 1100, y: 500 },
-            { x: 1180, y: 470 },
-            { x: 1265, y: 530 },
-            { x: 1360, y: 470 },
-            { x: 1450, y: 520 },
-          ],
-        },
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
     ],
   },
 };
@@ -105,23 +90,18 @@ const state = {
 
 const el = {
   connectionModeBadge: document.getElementById("connection-mode-badge"),
-  connectionForm: document.getElementById("connection-form"),
-  supabaseUrl: document.getElementById("supabase-url"),
-  supabaseAnonKey: document.getElementById("supabase-anon-key"),
-  useLocal: document.getElementById("use-local"),
+  connectionStatus: document.getElementById("connection-status"),
   boardList: document.getElementById("board-list"),
   createBoard: document.getElementById("create-board"),
   exportSnapshot: document.getElementById("export-snapshot"),
   importSnapshot: document.getElementById("import-snapshot"),
   resetLocal: document.getElementById("reset-local"),
   snapshotFile: document.getElementById("snapshot-file"),
-  toolGrid: document.getElementById("tool-grid"),
   floatingToolbar: document.getElementById("floating-toolbar"),
   strokeSize: document.getElementById("stroke-size"),
   inkColor: document.getElementById("ink-color"),
   stickyColor: document.getElementById("sticky-color"),
   boardTitle: document.getElementById("board-title"),
-  boardMeta: document.getElementById("board-meta"),
   boardWorld: document.getElementById("board-world"),
   stickyLayer: document.getElementById("sticky-layer"),
   viewport: document.getElementById("viewport"),
@@ -133,6 +113,10 @@ const el = {
   zoomIn: document.getElementById("zoom-in"),
   zoomReset: document.getElementById("zoom-reset"),
   zoomReadout: document.getElementById("zoom-readout"),
+  toggleSettings: document.getElementById("toggle-settings"),
+  closeSettings: document.getElementById("close-settings"),
+  settingsPanel: document.getElementById("settings-panel"),
+  settingsOverlay: document.getElementById("settings-overlay"),
 };
 
 const canvas = el.canvas;
@@ -141,9 +125,7 @@ ctx.lineCap = "round";
 ctx.lineJoin = "round";
 
 function uuid() {
-  if (crypto?.randomUUID) {
-    return crypto.randomUUID();
-  }
+  if (crypto?.randomUUID) return crypto.randomUUID();
   return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
@@ -200,7 +182,13 @@ function clamp(value, min, max) {
 
 function setStatus(mode) {
   state.mode = mode;
-  el.connectionModeBadge.textContent = mode;
+  el.connectionModeBadge.textContent = mode === "remote" ? "Realtime" : "Local";
+  el.connectionModeBadge.className = `topbar__mode topbar__mode--${mode}`;
+  if (el.connectionStatus) {
+    el.connectionStatus.textContent = mode === "remote"
+      ? `Connected to Supabase`
+      : `Local mode (fallback)`;
+  }
 }
 
 function showToast(message) {
@@ -256,14 +244,10 @@ function downloadSnapshot() {
 }
 
 function normalizeSnapshot(input) {
-  if (!input || typeof input !== "object") {
-    throw new Error("Invalid snapshot");
-  }
+  if (!input || typeof input !== "object") throw new Error("Invalid snapshot");
   const boards = Array.isArray(input.boards) ? input.boards : [];
   const items = Array.isArray(input.items) ? input.items : [];
-  if (!boards.length) {
-    throw new Error("Snapshot missing boards");
-  }
+  if (!boards.length) throw new Error("Snapshot missing boards");
   return {
     boards,
     items,
@@ -281,7 +265,6 @@ async function importSnapshotFromFile(file) {
     showToast("JSON の読み込みに失敗しました");
     return;
   }
-
   try {
     const snapshot = normalizeSnapshot(parsed);
     const localState = {
@@ -292,10 +275,6 @@ async function importSnapshotFromFile(file) {
     };
     saveJSON(STORAGE_KEYS.localState, localState);
     localStorage.setItem(STORAGE_KEYS.activeBoard, snapshot.activeBoardId);
-    state.supabaseUrl = "";
-    state.supabaseAnonKey = "";
-    el.supabaseUrl.value = "";
-    el.supabaseAnonKey.value = "";
     useLocalMode();
     state.activeBoardId = snapshot.activeBoardId;
     state.activeBoard = state.boards.find((board) => board.id === snapshot.activeBoardId) || state.boards[0] || null;
@@ -319,10 +298,7 @@ function readLocalState() {
   const saved = loadJSON(STORAGE_KEYS.localState, DEFAULT_LOCAL_STATE);
   const boards = Array.isArray(saved.boards) && saved.boards.length ? saved.boards : DEFAULT_LOCAL_STATE.boards;
   const itemsMap = saved.items || DEFAULT_LOCAL_STATE.items;
-  return {
-    boards,
-    itemsMap,
-  };
+  return { boards, itemsMap };
 }
 
 function activeItems() {
@@ -348,6 +324,12 @@ function resizeCanvas() {
   queueRenderCanvas();
 }
 
+function toggleSettingsPanel(show) {
+  const open = show !== undefined ? show : !el.settingsPanel.classList.contains("is-open");
+  el.settingsPanel.classList.toggle("is-open", open);
+  el.settingsOverlay.classList.toggle("is-open", open);
+}
+
 function renderBoards() {
   el.boardList.innerHTML = "";
   for (const board of state.boards) {
@@ -358,7 +340,10 @@ function renderBoards() {
       <div class="board-card__name">${escapeHtml(board.name)}</div>
       <div class="board-card__meta">${escapeHtml(board.slug)} · ${countItems(board.id)} items</div>
     `;
-    button.addEventListener("click", () => selectBoard(board.id));
+    button.addEventListener("click", () => {
+      selectBoard(board.id);
+      toggleSettingsPanel(false);
+    });
     el.boardList.appendChild(button);
   }
 }
@@ -366,20 +351,14 @@ function renderBoards() {
 function renderHeader() {
   if (!state.activeBoard) {
     el.boardTitle.textContent = "No board";
-    el.boardMeta.textContent = "";
     document.documentElement.style.setProperty("--board-surface", "#F6F1E8");
     return;
   }
-
   el.boardTitle.textContent = state.activeBoard.name;
-  el.boardMeta.textContent = `${state.activeBoard.slug} · ${activeItems().length} items · ${state.mode === "remote" ? "Realtime sync" : "Local demo"}`;
   document.documentElement.style.setProperty("--board-surface", state.activeBoard.background_color || "#F6F1E8");
 }
 
 function renderToolState() {
-  el.toolGrid.querySelectorAll(".tool").forEach((button) => {
-    button.classList.toggle("is-active", button.dataset.tool === state.tool);
-  });
   el.floatingToolbar.querySelectorAll(".ftool").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.tool === state.tool);
   });
@@ -416,18 +395,11 @@ function renderStickyLayer() {
     const handle = sticky.querySelector(".sticky__handle");
     body.textContent = payload.text || "";
     body.addEventListener("input", () => {
-      const next = {
-        ...payload,
-        text: body.innerText.replace(/\n$/, ""),
-      };
+      const next = { ...payload, text: body.innerText.replace(/\n$/, "") };
       persistItemChange(item.id, next);
     });
-    body.addEventListener("focus", () => {
-      body.dataset.focused = "true";
-    });
-    body.addEventListener("blur", () => {
-      body.dataset.focused = "false";
-    });
+    body.addEventListener("focus", () => { body.dataset.focused = "true"; });
+    body.addEventListener("blur", () => { body.dataset.focused = "false"; });
     handle.addEventListener("pointerdown", (event) => beginStickyDrag(event, item));
     el.stickyLayer.appendChild(sticky);
   }
@@ -437,11 +409,9 @@ function drawStroke(stroke, isPreview = false) {
   const payload = stroke.payload || {};
   const points = payload.points || [];
   if (points.length < 2) return;
-
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
-
   if (payload.mode === "eraser") {
     ctx.globalCompositeOperation = "destination-out";
     ctx.strokeStyle = "rgba(0,0,0,1)";
@@ -452,7 +422,6 @@ function drawStroke(stroke, isPreview = false) {
     ctx.lineWidth = payload.size || 5;
     ctx.globalAlpha = payload.mode === "highlighter" ? 0.26 : isPreview ? 0.9 : 1;
   }
-
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
   for (let i = 1; i < points.length; i += 1) {
@@ -473,16 +442,9 @@ function renderCanvas() {
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, WORLD.width, WORLD.height);
-
   const strokes = activeItems().filter((item) => item.kind === "stroke");
-  for (const stroke of strokes) {
-    drawStroke(stroke);
-  }
-
-  if (state.currentStroke) {
-    drawStroke(state.currentStroke, true);
-  }
-
+  for (const stroke of strokes) drawStroke(stroke);
+  if (state.currentStroke) drawStroke(state.currentStroke, true);
   ctx.restore();
 }
 
@@ -529,19 +491,14 @@ function removeItem(itemId) {
 function scheduleSave() {
   if (state.mode !== "local") return;
   window.clearTimeout(state.saveTimer);
-  state.saveTimer = window.setTimeout(() => {
-    saveLocalState();
-  }, 120);
+  state.saveTimer = window.setTimeout(() => saveLocalState(), 120);
 }
 
-async function connectSupabase() {
-  const url = el.supabaseUrl.value.trim();
-  const anonKey = el.supabaseAnonKey.value.trim();
+async function connectSupabase(url, anonKey) {
   if (!url || !anonKey) {
     useLocalMode();
     return;
   }
-
   try {
     const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm");
     state.client = createClient(url, anonKey, {
@@ -550,13 +507,11 @@ async function connectSupabase() {
     });
     state.supabaseUrl = url;
     state.supabaseAnonKey = anonKey;
-    saveJSON(STORAGE_KEYS.config, { url, anonKey });
     setStatus("remote");
     await loadRemoteBoards();
-    showToast("Supabase に接続しました");
   } catch (error) {
     console.error(error);
-    showToast("Supabase 接続に失敗したためローカルモードに戻しました");
+    showToast("Supabase 接続に失敗 — ローカルモードで動作します");
     useLocalMode();
   }
 }
@@ -583,17 +538,12 @@ async function loadRemoteBoards() {
     .from("boards")
     .select("*")
     .order("updated_at", { ascending: false });
-
-  if (error) {
-    throw error;
-  }
-
+  if (error) throw error;
   state.boards = boards || [];
   if (!state.boards.length) {
     await createBoard("Welcome Board");
     return;
   }
-
   const savedActive = localStorage.getItem(STORAGE_KEYS.activeBoard);
   const fallbackBoard = state.boards[0];
   state.activeBoardId = savedActive && state.boards.some((board) => board.id === savedActive) ? savedActive : fallbackBoard.id;
@@ -661,10 +611,7 @@ function unsubscribeRemote() {
 }
 
 async function persistItem(item) {
-  const nextItem = {
-    ...item,
-    client_id: state.clientId,
-  };
+  const nextItem = { ...item, client_id: state.clientId };
   upsertItem(nextItem);
   renderAll();
   if (state.mode === "local") {
@@ -679,12 +626,7 @@ async function persistItem(item) {
 async function persistItemChange(itemId, payload) {
   const item = state.items.find((entry) => entry.id === itemId);
   if (!item) return;
-  const next = {
-    ...item,
-    payload,
-    client_id: state.clientId,
-    updated_at: nowIso(),
-  };
+  const next = { ...item, payload, client_id: state.clientId, updated_at: nowIso() };
   upsertItem(next);
   if (state.mode === "local") {
     scheduleSave();
@@ -712,14 +654,12 @@ async function clearBoard() {
   const items = activeItems();
   if (!items.length) return;
   if (!window.confirm("このボードの要素をすべて削除しますか？")) return;
-
   if (state.mode === "local") {
     state.items = state.items.filter((item) => item.board_id !== state.activeBoardId);
     renderAll();
     scheduleSave();
     return;
   }
-
   const ids = items.map((item) => item.id);
   const { error } = await state.client.from("board_items").delete().in("id", ids);
   if (error) throw error;
@@ -737,7 +677,6 @@ async function createBoard(name = "New Board") {
       updated_at: nowIso(),
     };
     state.boards = [board, ...state.boards];
-    state.items = [...state.items];
     state.activeBoardId = board.id;
     state.activeBoard = board;
     localStorage.setItem(STORAGE_KEYS.activeBoard, board.id);
@@ -745,7 +684,6 @@ async function createBoard(name = "New Board") {
     scheduleSave();
     return;
   }
-
   const slug = `${slugify(boardName)}-${Math.random().toString(16).slice(2, 6)}`;
   const board = {
     id: uuid(),
@@ -770,7 +708,7 @@ async function createBoard(name = "New Board") {
         width: 280,
         height: 180,
         color: "#FFF0B8",
-        text: "Supabase に接続したら、ここから共同編集を始められます。",
+        text: "ここから共同編集を始めましょう！",
       },
       client_id: state.clientId,
       created_at: nowIso(),
@@ -782,13 +720,11 @@ async function createBoard(name = "New Board") {
 async function selectBoard(boardId) {
   state.activeBoardId = boardId;
   localStorage.setItem(STORAGE_KEYS.activeBoard, boardId);
-
   if (state.mode === "local") {
     state.activeBoard = state.boards.find((board) => board.id === boardId) || null;
     renderAll();
     return;
   }
-
   await loadRemoteBoard(boardId);
 }
 
@@ -819,11 +755,7 @@ function handleGlobalPointerMove(event) {
     x: state.drag.originX + dx,
     y: state.drag.originY + dy,
   };
-  upsertItem({
-    ...item,
-    payload: nextPayload,
-    updated_at: nowIso(),
-  });
+  upsertItem({ ...item, payload: nextPayload, updated_at: nowIso() });
   renderStickyLayer();
 }
 
@@ -834,9 +766,7 @@ async function handleGlobalPointerUp() {
   window.removeEventListener("pointermove", handleGlobalPointerMove);
   if (drag.type === "sticky") {
     const item = state.items.find((entry) => entry.id === drag.itemId);
-    if (item) {
-      await persistItemChange(item.id, item.payload);
-    }
+    if (item) await persistItemChange(item.id, item.payload);
   }
 }
 
@@ -844,7 +774,6 @@ function beginStroke(event) {
   if (event.button !== 0) return;
   const isPanning = state.tool === "hand" || state.isSpaceDown || event.button === 1;
   const point = screenToWorld(event.clientX, event.clientY);
-
   if (isPanning) {
     state.isPanning = true;
     state.drag = {
@@ -858,12 +787,10 @@ function beginStroke(event) {
     window.addEventListener("pointerup", handlePanUp, { once: true });
     return;
   }
-
   if (state.tool === "sticky") {
     createSticky(point.x, point.y);
     return;
   }
-
   state.isDrawing = true;
   canvas.setPointerCapture(event.pointerId);
   state.currentStroke = {
@@ -920,14 +847,7 @@ async function createSticky(x, y) {
     id: uuid(),
     board_id: state.activeBoardId,
     kind: "sticky",
-    payload: {
-      x,
-      y,
-      width: 260,
-      height: 180,
-      color: state.stickyColor,
-      text: "新しいメモ",
-    },
+    payload: { x, y, width: 260, height: 180, color: state.stickyColor, text: "新しいメモ" },
     created_at: nowIso(),
     updated_at: nowIso(),
   };
@@ -946,9 +866,7 @@ function zoomAt(clientX, clientY, nextZoom) {
 
 function zoomBy(factor) {
   const rect = el.viewport.getBoundingClientRect();
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  zoomAt(centerX, centerY, state.zoom * factor);
+  zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, state.zoom * factor);
 }
 
 function copyBoardLink() {
@@ -959,9 +877,7 @@ function copyBoardLink() {
   navigator.clipboard
     .writeText(url.toString())
     .then(() => showToast("リンクをコピーしました"))
-    .catch(() => {
-      showToast("コピーに失敗しました");
-    });
+    .catch(() => showToast("コピーに失敗しました"));
 }
 
 function undoLastItem() {
@@ -972,13 +888,6 @@ function undoLastItem() {
 }
 
 function wireEvents() {
-  el.connectionForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    await connectSupabase();
-  });
-
-  el.useLocal.addEventListener("click", useLocalMode);
-
   el.createBoard.addEventListener("click", async () => {
     const name = window.prompt("ボード名を入力してください", "New Board");
     if (!name) return;
@@ -996,13 +905,6 @@ function wireEvents() {
   });
   el.resetLocal.addEventListener("click", resetLocalCopy);
 
-  el.toolGrid.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-tool]");
-    if (!button) return;
-    state.tool = button.dataset.tool;
-    renderToolState();
-  });
-
   el.floatingToolbar.addEventListener("click", (event) => {
     const button = event.target.closest("[data-tool]");
     if (!button) return;
@@ -1010,15 +912,9 @@ function wireEvents() {
     renderToolState();
   });
 
-  el.strokeSize.addEventListener("input", () => {
-    state.strokeSize = Number(el.strokeSize.value);
-  });
-  el.inkColor.addEventListener("input", () => {
-    state.inkColor = el.inkColor.value;
-  });
-  el.stickyColor.addEventListener("input", () => {
-    state.stickyColor = el.stickyColor.value;
-  });
+  el.strokeSize.addEventListener("input", () => { state.strokeSize = Number(el.strokeSize.value); });
+  el.inkColor.addEventListener("input", () => { state.inkColor = el.inkColor.value; });
+  el.stickyColor.addEventListener("input", () => { state.stickyColor = el.stickyColor.value; });
 
   el.canvas.addEventListener("pointerdown", beginStroke);
   el.canvas.addEventListener("pointermove", appendStrokePoint);
@@ -1045,15 +941,15 @@ function wireEvents() {
     updateTransform();
   });
 
+  el.toggleSettings.addEventListener("click", () => toggleSettingsPanel());
+  el.closeSettings.addEventListener("click", () => toggleSettingsPanel(false));
+  el.settingsOverlay.addEventListener("click", () => toggleSettingsPanel(false));
+
   window.addEventListener("resize", resizeCanvas);
   window.addEventListener("keydown", (event) => {
-    if (event.code === "Space") {
-      state.isSpaceDown = true;
-    }
-
+    if (event.code === "Space") state.isSpaceDown = true;
     const target = event.target;
     const isTyping = target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
-
     if (!isTyping) {
       if (event.key === "1") state.tool = "pen";
       if (event.key === "2") state.tool = "highlighter";
@@ -1061,24 +957,16 @@ function wireEvents() {
       if (event.key === "4") state.tool = "hand";
       if (event.key === "5") state.tool = "eraser";
     }
-
     if (event.key === "z" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       undoLastItem();
     }
+    if (event.key === "Escape") toggleSettingsPanel(false);
     renderToolState();
   });
   window.addEventListener("keyup", (event) => {
-    if (event.code === "Space") {
-      state.isSpaceDown = false;
-    }
+    if (event.code === "Space") state.isSpaceDown = false;
   });
-}
-
-function hydrateConnectionForm() {
-  const saved = loadJSON(STORAGE_KEYS.config, null);
-  if (saved?.url) el.supabaseUrl.value = saved.url;
-  if (saved?.anonKey) el.supabaseAnonKey.value = saved.anonKey;
 }
 
 function seedActiveBoardFromQuery() {
@@ -1087,35 +975,23 @@ function seedActiveBoardFromQuery() {
 }
 
 async function boot() {
-  hydrateConnectionForm();
   resizeCanvas();
   wireEvents();
   updateTransform();
 
   const queryBoard = seedActiveBoardFromQuery();
-  const savedConfig = loadJSON(STORAGE_KEYS.config, null);
-  if (savedConfig?.url && savedConfig?.anonKey) {
-    el.supabaseUrl.value = savedConfig.url;
-    el.supabaseAnonKey.value = savedConfig.anonKey;
-    try {
-      await connectSupabase();
-      if (queryBoard) {
-        const match = state.boards.find((board) => board.slug === queryBoard);
-        if (match) {
-          await selectBoard(match.id);
-        }
-      }
-      return;
-    } catch (error) {
-      console.error(error);
+  try {
+    await connectSupabase(SUPABASE_DEFAULTS.url, SUPABASE_DEFAULTS.anonKey);
+    if (queryBoard) {
+      const match = state.boards.find((board) => board.slug === queryBoard);
+      if (match) await selectBoard(match.id);
     }
-  }
-
-  useLocalMode();
-  if (queryBoard) {
-    const match = state.boards.find((board) => board.slug === queryBoard);
-    if (match) {
-      await selectBoard(match.id);
+  } catch (error) {
+    console.error(error);
+    useLocalMode();
+    if (queryBoard) {
+      const match = state.boards.find((board) => board.slug === queryBoard);
+      if (match) await selectBoard(match.id);
     }
   }
 }
